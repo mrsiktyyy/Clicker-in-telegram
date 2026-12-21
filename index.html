@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Календарь</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+  body { margin: 0; font-family: system-ui, sans-serif; background: var(--tg-theme-bg-color,#fff); color: var(--tg-theme-text-color,#111); }
+  .wrap { max-width: 480px; margin: 0 auto; padding: 16px; }
+  .row { display: flex; justify-content: space-between; align-items: center; margin: 8px 0; }
+  .grid { display: grid; grid-template-columns: repeat(7,1fr); gap: 4px; }
+  .wd { opacity: .6; font-size: 12px; text-align: center; }
+  .grid button { background: none; border: none; color: inherit; padding: 8px 0; position: relative; cursor: pointer; border-radius: 8px; }
+  .grid button.sel { background: var(--tg-theme-button-color,#2481cc); color: #fff; }
+  .dot { position: absolute; bottom: 2px; left: 50%; transform: translateX(-50%); width: 4px; height: 4px; border-radius: 50%; background: #e0643a; }
+  .card { margin-top: 16px; padding: 12px; border-radius: 14px; background: var(--tg-theme-secondary-bg-color,#f4f4f7); }
+  .ev { display: flex; justify-content: space-between; padding: 6px 0; }
+  .ev button { background: none; border: none; color: #d33; font-size: 18px; cursor: pointer; }
+  .muted { opacity: .6; }
+  input { display: block; width: 100%; margin: 8px 0; padding: 10px; font-size: 16px; border-radius: 10px; border: 1px solid #ccc; box-sizing: border-box; }
+  #add { width: 100%; padding: 12px; border: none; border-radius: 10px; background: var(--tg-theme-button-color,#2481cc); color: #fff; font-size: 16px; }
+  #err { color: #d33; text-align: center; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="row">
+    <button id="prev">‹</button>
+    <b id="month"></b>
+    <button id="next">›</button>
+  </div>
+  <div class="grid" id="grid"></div>
+  <div class="card">
+    <b id="dayTitle"></b>
+    <div id="list"></div>
+    <input id="title" placeholder="Название события">
+    <input id="time" type="time">
+    <button id="add">Добавить</button>
+  </div>
+  <p id="err"></p>
+</div>
+<script>
+  const tg = window.Telegram?.WebApp;
+  if (tg) { tg.ready(); tg.expand(); }
+  const initData = tg?.initData || '';
+
+  let cur = new Date(), sel = new Date(), ev = [];
+  const $ = (id) => document.getElementById(id);
+  const key = (d) => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+  const esc = (s) => s.replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+  async function api(method, body, query = '') {
+    const r = await fetch('/api/events' + query, {
+      method,
+      headers: { 'Content-Type': 'application/json', 'x-init-data': initData },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    return r.json();
+  }
+
+  async function load() {
+    if (!initData) { $('err').textContent = 'Открой через бота в Telegram'; return; }
+    const d = await api('GET');
+    if (!Array.isArray(d)) { $('err').textContent = 'Не авторизован'; return; }
+    ev = d;
+    render();
+  }
+
+  function render() {
+    const y = cur.getFullYear(), m = cur.getMonth();
+    $('month').textContent = cur.toLocaleString('ru', { month: 'long', year: 'numeric' });
+    const off = (new Date(y, m, 1).getDay() + 6) % 7;
+    const n = new Date(y, m + 1, 0).getDate();
+    const days = new Set(ev.map(e => key(new Date(e.starts_at))));
+
+    const g = $('grid');
+    g.innerHTML = '';
+    ['Пн','Вт','Ср','Чт','Пт','Сб','Вс'].forEach(w => {
+      const d = document.createElement('div'); d.className = 'wd'; d.textContent = w; g.appendChild(d);
+    });
+    for (let i = 0; i < off; i++) g.appendChild(document.createElement('div'));
+    for (let i = 1; i <= n; i++) {
+      const d = new Date(y, m, i);
+      const b = document.createElement('button');
+      b.textContent = i;
+      if (key(d) === key(sel)) b.className = 'sel';
+      if (days.has(key(d))) { const dot = document.createElement('span'); dot.className = 'dot'; b.appendChild(dot); }
+      b.onclick = () => { sel = d; render(); };
+      g.appendChild(b);
+    }
+
+    $('dayTitle').textContent = sel.toLocaleDateString('ru', { weekday: 'long', day: 'numeric', month: 'long' });
+    const list = $('list');
+    list.innerHTML = '';
+    const day = ev.filter(e => key(new Date(e.starts_at)) === key(sel));
+    if (!day.length) list.innerHTML = '<p class="muted">Событий нет</p>';
+    day.forEach(e => {
+      const row = document.createElement('div');
+      row.className = 'ev';
+      row.innerHTML = `<span>${new Date(e.starts_at).toLocaleTimeString('ru', { hour: '2-digit', minute: '2-digit' })} ${esc(e.title)}</span><button>×</button>`;
+      row.querySelector('button').onclick = async () => { await api('DELETE', null, `?id=${e.id}`); load(); };
+      list.appendChild(row);
+    });
+  }
+
+  $('prev').onclick = () => { cur = new Date(cur.getFullYear(), cur.getMonth() - 1, 1); render(); };
+  $('next').onclick = () => { cur = new Date(cur.getFullYear(), cur.getMonth() + 1, 1); render(); };
+  $('add').onclick = async () => {
+    const t = $('title').value.trim(), tm = $('time').value;
+    if (!t || !tm) return;
+    await api('POST', { title: t, starts_at: new Date(`${key(sel)}T${tm}`).toISOString() });
+    $('title').value = ''; $('time').value = '';
+    load();
+  };
+
+  load();
+</script>
+</body>
+</html>

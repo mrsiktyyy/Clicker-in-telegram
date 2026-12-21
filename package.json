@@ -1,0 +1,9 @@
+{
+  "name": "tg-calendar",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@neondatabase/serverless": "^0.9.5",
+    "grammy": "^1.30.0"
+  }
+}
